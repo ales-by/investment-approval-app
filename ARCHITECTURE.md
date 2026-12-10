@@ -1,6 +1,6 @@
-# Architecture (draft v3)
+# Architecture
 
-Status: draft for review. All open questions are answered; settled choices are in the [Decision log](#decision-log).
+Status: implemented in `backend/`. Settled choices are in the [Decision log](#decision-log).
 
 ## Context
 
@@ -85,18 +85,20 @@ Package by feature under `com.investmentapproval`. Arrows are the only allowed d
 ```
 investment ──▶ fx            (UsdQuote quote(BigDecimal amount, String currency))
 investment ──▶ identity      (int countApprovers())
-investment ──▶ catalog       (CostCenter lookup)
-investment ──▶ notification  (OutboxWriter.append(ApplicationFinalized))
+investment ──▶ catalog       (CostCenter costCenterInCategory(categoryId, costCenterId))
+investment ──▶ notification  (OutboxWriter.append(eventId, type, aggregateId, payload))
+all        ──▶ common        (NotFoundException, ConflictException, InvalidRequestException)
 ```
 
 | Package | Contents |
 |---|---|
-| `investment` | `InvestmentApplication`, `Decision`, `DecisionType`, `ApplicationStatus`, `ApprovalPolicy` (ceil and capacity rules), `ApplicationRepository`, `ApplicationService`, `ApplicationController`, request/response records |
-| `fx` | `ExchangeRate`, `ExchangeRateRepository`, `CurrencyConverter` (returns `UsdQuote`), `CurrencyController` |
-| `identity` | `AppUser`, `UserRepository`, `TokenService` (issues JWT), `AuthController`, `SecurityConfig`, `ApproverDirectory` |
-| `catalog` | `Category`, `CostCenter`, repositories, `CatalogController` |
-| `notification` | `ApplicationFinalized`, `OutboxEvent`, `OutboxWriter`, `OutboxRelay`, `KafkaNotificationPublisher` |
-| `web` | `@RestControllerAdvice` mapping domain exceptions to `ProblemDetail` (RFC 9457), existing `HealthController` |
+| `investment` | `InvestmentApplication`, `Decision`, `DecisionType`, `ApplicationStatus`, `ApprovalPolicy` (ceil and capacity rules), `ApplicationFinalized`, `ApplicationRepository`, `ApplicationService`, `ApplicationController` (also serves `/currencies`, which needs the approver count), request and response records |
+| `fx` | `ExchangeRate`, `ExchangeRateRepository`, `CurrencyRate`, `UsdQuote`, `CurrencyConverter` |
+| `identity` | `AppUser`, `Role`, `CurrentUser`, `UserRepository`, `TokenService` (issues JWT), `AuthController` (`/auth/token`, `/me`), `SecurityConfig`, `JwtProperties`, `ApproverDirectory` |
+| `catalog` | `Category`, `CostCenter`, repositories, `CatalogService`, `CatalogController` |
+| `notification` | `OutboxEvent`, `OutboxRepository`, `OutboxWriter`, `OutboxRelay` (sends to Kafka), `NotificationConfig` (topic) |
+| `common` | Exceptions that the domain throws and `web` maps to HTTP statuses |
+| `web` | `ApiExceptionHandler` mapping exceptions to `ProblemDetail` (RFC 9457), `WebConfig` (`Clock`, OpenAPI), existing `HealthController` |
 
 Entities never leave the service layer; controllers return DTO records.
 
