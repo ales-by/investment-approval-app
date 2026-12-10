@@ -1,4 +1,7 @@
-.PHONY: up down logs db install backend frontend test build
+.PHONY: up down logs db events install backend frontend test build
+
+# Used only when the backend runs on the host (make backend); compose has its own default.
+export JWT_SECRET ?= local-dev-secret-change-me-at-least-32-bytes
 
 up:                 ## Build and run the full stack in Docker (http://localhost:3000)
 	docker compose up -d --build --wait
@@ -9,8 +12,12 @@ down:               ## Stop the Docker stack (data is kept in the postgres-data 
 logs:               ## Follow logs of all containers
 	docker compose logs -f
 
-db:                 ## Start only PostgreSQL in Docker, for running the apps on the host
-	docker compose up -d --wait postgres
+db:                 ## Start PostgreSQL and Kafka in Docker, for running the apps on the host
+	docker compose up -d --wait postgres kafka
+
+events:             ## Print every event on the ia.finalized Kafka topic (Ctrl+C to stop)
+	docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:19092 \
+		--topic ia.finalized --from-beginning --property print.key=true --property print.headers=true
 
 install:            ## Install frontend dependencies
 	cd frontend && npm install
