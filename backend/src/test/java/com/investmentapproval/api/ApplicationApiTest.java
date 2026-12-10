@@ -68,6 +68,13 @@ class ApplicationApiTest extends ApiTestSupport {
 		}
 
 		@Test
+		void rejectsHugeAmountsAsBeyondCapacity() throws Exception {
+			postAs("alice", "/api/v1/applications", application("99999999999999.99", "USD"))
+				.andExpect(status().isBadRequest())
+				.andExpect(jsonPath("$.detail", containsString("5000.00 USD")));
+		}
+
+		@Test
 		void rejectsAmountsBeyondApprovalCapacityNamingTheMaximum() throws Exception {
 			// Five seeded approvers can approve at most 5000 USD = 4629.62 EUR.
 			postAs("alice", "/api/v1/applications", application("4629.63", "EUR")).andExpect(status().isBadRequest())
@@ -249,6 +256,10 @@ class ApplicationApiTest extends ApiTestSupport {
 			int total = JsonPath.read(firstPage, "$.totalElements");
 			assertThat(total).isGreaterThanOrEqualTo(2);
 			assertThat((int) JsonPath.read(firstPage, "$.totalPages")).isEqualTo(total);
+			String firstId = JsonPath.read(firstPage, "$.items[0].id");
+			getAs("frank", "/api/v1/applications?size=1&page=1").andExpect(jsonPath("$.page").value(1))
+				.andExpect(jsonPath("$.items", hasSize(1)))
+				.andExpect(jsonPath("$.items[0].id", not(is(firstId))));
 		}
 
 		@Test
@@ -265,6 +276,9 @@ class ApplicationApiTest extends ApiTestSupport {
 			getAs("bob", "/api/v1/applications?size=101").andExpect(status().isBadRequest());
 			getAs("bob", "/api/v1/applications?page=-1").andExpect(status().isBadRequest());
 			getAs("bob", "/api/v1/applications?status=UNKNOWN").andExpect(status().isBadRequest());
+			getAs("bob", "/api/v1/applications?page=30000000&size=100").andExpect(status().isBadRequest());
+			getAs("bob", "/api/v1/applications/awaiting-my-decision?page=30000000&size=100")
+				.andExpect(status().isBadRequest());
 		}
 
 		@Test

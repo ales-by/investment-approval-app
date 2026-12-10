@@ -91,13 +91,13 @@ public class InvestmentApplication {
 	 */
 	static InvestmentApplication submit(String title, String description, UsdQuote quote, CostCenter costCenter,
 			String requester, int approverCount, Instant now) {
-		int required = ApprovalPolicy.requiredApprovals(quote.amountUsd());
-		if (required > approverCount) {
+		BigDecimal capacityUsd = ApprovalPolicy.capacityUsd(approverCount);
+		if (quote.amountUsd().compareTo(capacityUsd) > 0) {
 			CurrencyRate rate = quote.rate();
-			BigDecimal max = rate.fromUsdRoundedDown(ApprovalPolicy.capacityUsd(approverCount));
 			throw new InvalidRequestException("Amount exceeds approval capacity: the maximum is "
-					+ max.toPlainString() + " " + rate.currency());
+					+ rate.fromUsdRoundedDown(capacityUsd).toPlainString() + " " + rate.currency());
 		}
+		int required = ApprovalPolicy.requiredApprovals(quote.amountUsd());
 		InvestmentApplication application = new InvestmentApplication();
 		application.title = title;
 		application.description = description;

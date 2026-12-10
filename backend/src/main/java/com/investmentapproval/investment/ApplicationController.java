@@ -35,6 +35,9 @@ class ApplicationController {
 
 	private static final Sort OLDEST_FIRST = Sort.by(Sort.Order.asc("createdAt"), Sort.Order.asc("id"));
 
+	/** Keeps page * size far below Integer.MAX_VALUE, the largest offset Spring Data accepts. */
+	private static final int MAX_PAGE = 1_000_000;
+
 	private final ApplicationService service;
 
 	ApplicationController(ApplicationService service) {
@@ -49,13 +52,13 @@ class ApplicationController {
 
 	@GetMapping("/applications")
 	PageView<Summary> list(@RequestParam(required = false) ApplicationStatus status,
-			@RequestParam(defaultValue = "0") @Min(0) int page,
+			@RequestParam(defaultValue = "0") @Min(0) @Max(MAX_PAGE) int page,
 			@RequestParam(defaultValue = "20") @Min(1) @Max(100) int size, Authentication auth) {
 		return service.list(CurrentUser.from(auth), status, PageRequest.of(page, size, NEWEST_FIRST));
 	}
 
 	@GetMapping("/applications/awaiting-my-decision")
-	PageView<Summary> awaitingMyDecision(@RequestParam(defaultValue = "0") @Min(0) int page,
+	PageView<Summary> awaitingMyDecision(@RequestParam(defaultValue = "0") @Min(0) @Max(MAX_PAGE) int page,
 			@RequestParam(defaultValue = "20") @Min(1) @Max(100) int size, Authentication auth) {
 		return service.awaitingDecision(CurrentUser.from(auth), PageRequest.of(page, size, OLDEST_FIRST));
 	}

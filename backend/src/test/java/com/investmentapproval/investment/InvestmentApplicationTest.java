@@ -76,6 +76,11 @@ class InvestmentApplicationTest {
 		}
 
 		@Test
+		void rejectsAmountsFarBeyondCapacityInsteadOfOverflowing() {
+			assertThatThrownBy(() -> submitUsd("99999999999999999.99")).isInstanceOf(InvalidRequestException.class);
+		}
+
+		@Test
 		void namesTheMaximumInTheEnteredCurrencyRoundedDown() {
 			// 5000 USD / 1.08 = 4629.629... EUR, rounded down so that the maximum itself is accepted.
 			assertThatThrownBy(() -> submit("4630.00", "EUR", "1.08")).isInstanceOf(InvalidRequestException.class)

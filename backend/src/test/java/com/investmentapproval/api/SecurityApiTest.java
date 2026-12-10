@@ -16,6 +16,7 @@ import org.springframework.security.oauth2.jwt.NimbusJwtEncoder;
 
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -31,7 +32,9 @@ class SecurityApiTest extends ApiTestSupport {
 
 	@Test
 	void apiRequiresAToken() throws Exception {
-		mvc.perform(get("/api/v1/applications")).andExpect(status().isUnauthorized());
+		mvc.perform(get("/api/v1/applications")).andExpect(status().isUnauthorized())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.status").value(401));
 		mvc.perform(get("/api/v1/categories")).andExpect(status().isUnauthorized());
 		mvc.perform(get("/api/v1/applications").header("Authorization", "Bearer not-a-jwt"))
 			.andExpect(status().isUnauthorized());
@@ -69,7 +72,9 @@ class SecurityApiTest extends ApiTestSupport {
 
 	@Test
 	void onlyRequestersCreateApplications() throws Exception {
-		postAs("bob", "/api/v1/applications", application("100", "USD")).andExpect(status().isForbidden());
+		postAs("bob", "/api/v1/applications", application("100", "USD")).andExpect(status().isForbidden())
+			.andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+			.andExpect(jsonPath("$.status").value(403));
 	}
 
 	@Test

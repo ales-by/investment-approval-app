@@ -1,9 +1,14 @@
 .PHONY: up down logs db events install backend frontend test build
 
-# Used only when the backend runs on the host (make backend); compose has its own default.
-export JWT_SECRET ?= local-dev-secret-change-me-at-least-32-bytes
+# Settings for compose and for the backend on the host. .env is created on first use, with a random JWT secret.
+-include .env
+export
 
-up:                 ## Build and run the full stack in Docker (http://localhost:3000)
+.env:
+	sed "s|^JWT_SECRET=.*|JWT_SECRET=$$(openssl rand -hex 32)|" .env.example > .env
+	@echo "Created .env with a random JWT_SECRET"
+
+up: .env            ## Build and run the full stack in Docker (http://localhost:3000)
 	docker compose up -d --build --wait
 
 down:               ## Stop the Docker stack (data is kept in the postgres-data volume)
@@ -12,7 +17,7 @@ down:               ## Stop the Docker stack (data is kept in the postgres-data 
 logs:               ## Follow logs of all containers
 	docker compose logs -f
 
-db:                 ## Start PostgreSQL and Kafka in Docker, for running the apps on the host
+db: .env            ## Start PostgreSQL and Kafka in Docker, for running the apps on the host
 	docker compose up -d --wait postgres kafka
 
 events:             ## Print every event on the ia.finalized Kafka topic (Ctrl+C to stop)
@@ -22,7 +27,7 @@ events:             ## Print every event on the ia.finalized Kafka topic (Ctrl+C
 install:            ## Install frontend dependencies
 	cd frontend && npm install
 
-backend:            ## Run the Spring Boot backend on the host (:8080); needs `make db`
+backend: .env       ## Run the Spring Boot backend on the host (:8080); needs `make db`
 	cd backend && ./mvnw spring-boot:run
 
 frontend:           ## Run the Vite dev server on the host (:5173), proxies /api to :8080

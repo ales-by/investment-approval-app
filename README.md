@@ -30,7 +30,7 @@ make up          # docker compose up -d --build --wait
 | PostgreSQL | localhost:5432, database `investment_approval`, user and password `investment` |
 | Kafka | localhost:9092, topic `ia.finalized` |
 
-nginx in the frontend container forwards `/api/*` to the backend. Stop the stack with `make down`. Database data stays in the `postgres-data` volume, and `docker compose down -v` deletes it. To change ports, credentials, or the JWT secret, copy `.env.example` to `.env` and edit it.
+nginx in the frontend container forwards `/api/*` to the backend. Stop the stack with `make down`. Database data stays in the `postgres-data` volume, and `docker compose down -v` deletes it. The first `make` command creates `.env` from `.env.example`, with a random `JWT_SECRET`. To change ports, credentials, or the secret, edit `.env`. Compose refuses to start without `JWT_SECRET`, so a key published in this repository can never sign tokens.
 
 To check a running stack end to end, run `scripts/smoke.sh`. It logs in, creates an IA, approves it to the required count, and finds the event on Kafka. To watch events arrive, run `make events`.
 
@@ -64,7 +64,7 @@ curl -s -X POST localhost:8080/api/v1/applications -H "Authorization: Bearer $TO
 | `GET /api/v1/applications/{id}` | any user | One IA with its decision history |
 | `POST /api/v1/applications/{id}/decisions` | approver | Records `APPROVE` or `REJECT` with an optional comment |
 
-The OpenAPI document is at `/api/v1/openapi`. Errors use the RFC 9457 problem format (`application/problem+json`).
+The OpenAPI document is at `/api/v1/openapi`. Every error, including `401` and `403`, uses the RFC 9457 problem format (`application/problem+json`). Unexpected errors return `500` with no internal details.
 
 ## Develop with hot reload
 
@@ -77,7 +77,7 @@ make backend     # terminal 1: http://localhost:8080
 make frontend    # terminal 2: http://localhost:5173 (proxies /api to :8080)
 ```
 
-The backend reads `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`, and `JWT_SECRET`. The backend refuses to start without a `JWT_SECRET` of at least 32 bytes. `make backend` sets a development secret for you.
+The backend reads `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVERS`, and `JWT_SECRET`. The backend refuses to start without a `JWT_SECRET` of at least 32 bytes. `make backend` reads it from `.env`.
 
 ## Tests
 
@@ -123,7 +123,7 @@ Flyway owns the schema. To change it, add a file to `backend/src/main/resources/
 
 - In Docker, the backend writes JSON logs in ECS format. Log lines on the create and decide paths carry `applicationId`.
 - Micrometer metrics at `/actuator/metrics` (token needed): `ia.created`, `ia.decisions` by `type`, `ia.finalized` by `status`, and the `ia.outbox.backlog` gauge.
-- `/actuator/health/liveness` and `/actuator/health/readiness` feed the compose health check. Readiness depends on the database only. Kafka is left out on purpose, because the API keeps working without it.
+- `/actuator/health/liveness` and `/actuator/health/readiness` feed the compose health check. Readiness reports `503` while PostgreSQL is down. Kafka is left out on purpose, because the API keeps working without it.
 
 ## Known limitations and what I would do next
 

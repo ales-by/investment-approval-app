@@ -63,13 +63,13 @@ Two shapes were sketched.
 
 ```java
 // returns the event when this decision finalized the IA, else empty
-Optional<ApplicationFinalized> decide(String approver, DecisionType type, String comment, Clock clock)
+Optional<ApplicationFinalized> decide(String approver, DecisionType type, String comment, Instant now)
 ```
 
-It enforces rules 4, 5 and 8 in one place and is unit-testable without Spring. Creation goes through one factory that applies rules 1 to 3 and 7:
+It enforces rules 4, 5 and 8 in one place and is unit-testable without Spring. Creation goes through one factory that applies rules 1 to 3. The service passes it a cost center that `CatalogService.costCenterInCategory` has already checked against the category (rule 7):
 
 ```java
-InvestmentApplication.submit(NewApplication request, String requester, UsdQuote quote, int approverCount, Clock clock)
+InvestmentApplication.submit(String title, String description, UsdQuote quote, CostCenter costCenter, String requester, int approverCount, Instant now)
 ```
 
 `UsdQuote` (rate + exact USD amount) comes from the `fx` module and `approverCount` from the `identity` module, so the aggregate depends on neither. The service only orchestrates: fetch quote and approver count → `submit`/`decide` → append event to outbox → commit. Controllers contain no rules.
@@ -104,7 +104,7 @@ Entities never leave the service layer; controllers return DTO records.
 
 ## API
 
-All under `/api/v1`, JSON, errors as `application/problem+json`. Documented with springdoc-openapi (`/api/v1/openapi`, Swagger UI in dev, with a Bearer auth scheme).
+All under `/api/v1`, JSON, errors as `application/problem+json`, including the 401 and 403 that the security filters write. Documented with springdoc-openapi (`/api/v1/openapi`, Swagger UI in dev, with a Bearer auth scheme).
 
 | Method & path | Roles | Result |
 |---|---|---|
@@ -124,7 +124,7 @@ All under `/api/v1`, JSON, errors as `application/problem+json`. Documented with
 
 **Summary:** `id, title, amount, currency, amountUsd, status, approvals, requiredApprovals, requestedBy, createdAt`. **Detail** adds `description, category, costCenter, usdRate, decisions[], finalizedAt`.
 
-**Page envelope:** `{ items, page, size, totalElements, totalPages }`; `size` capped at 100.
+**Page envelope:** `{ items, page, size, totalElements, totalPages }`; `size` capped at 100 and `page` at 1,000,000, so the offset never overflows.
 
 **Error mapping:**
 
@@ -139,7 +139,7 @@ All under `/api/v1`, JSON, errors as `application/problem+json`. Documented with
 ## Security
 
 - **Authentication: JWT issued by the backend.** `POST /auth/token` checks the password (BCrypt) against `app_user` and returns an HS256-signed JWT with `sub`, `role`, `iss`, `iat` and `exp` (1 hour). All other endpoints run Spring Security's OAuth2 resource server (`oauth2ResourceServer().jwt()`), which validates signature, issuer and expiry; a `JwtAuthenticationConverter` maps `role` to `ROLE_<role>`.
-- The signing secret comes from `JWT_SECRET` (dev default in `.env.example`); startup fails if it is shorter than 32 bytes. No refresh tokens: the user logs in again after an hour.
+- The signing secret comes from `JWT_SECRET`. Startup fails if it is missing or shorter than 32 bytes. Compose refuses to start without it, and `make` creates `.env` with a random secret, so no known key ever signs tokens. No refresh tokens: the user logs in again after an hour.
 - Rejected: Keycloak or another IdP in compose. It is the production answer, but it adds a heavy container and realm config, and counting approvers (rule 3) would need its admin API. Because the backend is already a standard resource server, moving to an external IdP changes only the token issuer and `SecurityConfig`.
 - Stateless (`SessionCreationPolicy.STATELESS`). CSRF is disabled because the token travels in the `Authorization` header, not a cookie.
 - **Seed users** (password documented in README): requesters `alice`, `frank`; approvers `bob`, `carol`, `dave`, `erin`, `grace`.
@@ -214,7 +214,7 @@ Rates have 10 decimal places because 1 MNT is a fraction of a cent (about 0.0003
 
 - Structured JSON console logs (`logging.structured.format.console=ecs`), with `applicationId` in the log context on the create and decision paths.
 - Micrometer counters `ia.created`, `ia.decisions{type}`, `ia.finalized{status}`, and a gauge `ia.outbox.backlog` (unpublished events: the one metric that shows a stuck relay or an unreachable Kafka).
-- Actuator liveness/readiness (used by the compose healthcheck), with readiness depending on the DB only.
+- Actuator liveness/readiness (used by the compose healthcheck). Readiness includes the DB (`management.endpoint.health.group.readiness.include=readinessState,db`) and leaves Kafka out.
 
 ## Testing
 
@@ -222,7 +222,7 @@ Rates have 10 decimal places because 1 MNT is a fraction of a cent (about 0.0003
 |---|---|---|
 | Unit | `ApprovalPolicy`: USD ceil boundaries, conversion before ceil, capacity limit. `InvestmentApplication.decide`: approvals reaching required, single reject, decision on final IA, duplicate approver, event emitted exactly once | JUnit, no Spring |
 | Web + security | Token endpoint (good and bad credentials, expired token), role matrix per endpoint (401/403/404), validation → 400 ProblemDetail, requester cannot see others' IAs | `@SpringBootTest` + MockMvc + Testcontainers PostgreSQL |
-| Integration | Create in EUR → N approvals → APPROVED → one record on `ia.finalized`; concurrent last approvals give one finalization; Kafka down → backlog grows, then drains | Testcontainers PostgreSQL + Kafka |
+| Integration | Create in EUR → N approvals → APPROVED → one record on `ia.finalized`; concurrent last approvals give one finalization. Kafka down → backlog grows, then drains: checked by hand against the Docker stack, no automated test | Testcontainers PostgreSQL + Kafka |
 | Frontend | lint + type-check (existing `make test`) | oxlint, tsc |
 
 ## Out of scope (for README "left out")

@@ -48,7 +48,7 @@ services:
       DB_USERNAME: ${POSTGRES_USER:-investment}
       DB_PASSWORD: ${POSTGRES_PASSWORD:-investment}
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
-      JWT_SECRET: ${JWT_SECRET:-local-dev-secret-change-me-at-least-32-bytes}
+      JWT_SECRET: ${JWT_SECRET:?JWT_SECRET is not set. Run make up, or copy .env.example to .env and set it}
       LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
     ports:
       - "${BACKEND_PORT:-8080}:8080"
