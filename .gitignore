@@ -22,3 +22,14 @@
 # virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
 hs_err_pid*
 replay_pid*
+
+# Keep the Maven wrapper jar if it is ever downloaded into the repo
+!backend/.mvn/wrapper/maven-wrapper.jar
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Local environment overrides
+.env
