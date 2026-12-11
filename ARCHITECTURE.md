@@ -1,6 +1,6 @@
 # Architecture
 
-Status: implemented in `backend/`. Settled choices are in the [Decision log](#decision-log).
+Status: implemented in `backend/` and `frontend/`. Settled choices are in the [Decision log](#decision-log).
 
 ## Context
 
@@ -216,10 +216,22 @@ Rates have 10 decimal places because 1 MNT is a fraction of a cent (about 0.0003
 
 `amountUsd` is not stored: it is `amount × usd_rate`, so it is computed on read and can never disagree with the stored amount and rate.
 
-## Frontend (React, existing scaffold)
+## Frontend (React)
+
+Route-centric: each route's loader fetches what its page shows, and its action handles the form. There is no client cache and no global store.
+
+| State | Owner |
+|---|---|
+| Token | `api/client.ts`, the only module that calls `fetch`; kept in `sessionStorage` |
+| Current user and role | the layout route's loader (`/me`) |
+| Status filter and page number | the URL |
+| Applications | the current route's loader |
+| Form fields and `Idempotency-Key` | the form |
+
+After an action, React Router reloads the page's data, so an approval or a 409 shows the current state. Any other failed action returns an error status, which skips that reload: if the server is down, the reload would fail too, and the error page would replace the form and lose its input and key.
 
 - Pages: Login; Applications list (status filter, paging); "Awaiting my decision" (approvers' default page); New application (category → cost center cascade, currency picker with the max amount from `/currencies`); Application detail (decision history; Approve/Reject with comment for approvers).
-- `react-router` for routing. A small `api.ts` fetch wrapper adds `Authorization: Bearer …`, parses `ProblemDetail` errors, and returns to login on 401.
+- `react-router` for routing. A small `api/client.ts` fetch wrapper adds `Authorization: Bearer …`, parses `ProblemDetail` errors, and returns to login on 401.
 - The New application form validates `amount` against the selected currency's `maxAmount` from `/currencies`, shows the limit next to the field, and re-validates when the currency changes. It also checks the currency's decimals and `amount > 0`. Server errors are still shown, in case the limit changed.
 - The New application form generates one UUID when it opens and sends it as `Idempotency-Key`, including on retries. It generates a new one after a success or when the user changes a field.
 - The token is kept in `sessionStorage` so a page reload doesn't log the user out; it is cleared on logout and when the tab closes.
@@ -238,7 +250,7 @@ Rates have 10 decimal places because 1 MNT is a fraction of a cent (about 0.0003
 | Unit | `ApprovalPolicy`: USD ceil boundaries, conversion before ceil, capacity limit. `InvestmentApplication.decide`: approvals reaching required, single reject, decision on final IA, duplicate approver, event emitted exactly once | JUnit, no Spring |
 | Web + security | Token endpoint (good and bad credentials, expired token), role matrix per endpoint (401/403/404), validation → 400 ProblemDetail, requester cannot see others' IAs | `@SpringBootTest` + MockMvc + Testcontainers PostgreSQL |
 | Integration | Create in EUR → N approvals → APPROVED → one record on `ia.finalized`; concurrent last approvals give one finalization. Kafka down → backlog grows, then drains: checked by hand against the Docker stack, no automated test | Testcontainers PostgreSQL + Kafka |
-| Frontend | lint + type-check (existing `make test`) | oxlint, tsc |
+| Frontend | Pages rendered through the real routes with a faked API: login, limits, retries, decisions, conflicts. Lint and type-check | Vitest, Testing Library, oxlint, tsc |
 
 ## Out of scope (for README "left out")
 
@@ -273,6 +285,7 @@ Editing or withdrawing IAs; changing decisions; approver assignment or delegatio
 | D23 | Approval capacity enforced in the form and in the backend; error names the max in the entered currency | Backend only | Fast feedback for the user; backend remains the authority |
 | D24 | Form limit is the capacity rounded down in that currency | Rounded to nearest | The form can never accept an amount the backend rejects |
 | D25 | Optional `Idempotency-Key` header on create, unique per requester | Reject matching content with 409; allow duplicates | Stops double-clicks and retries from creating a second IA, without blocking intentional repeat purchases |
+| D26 | Route-centric frontend: `react-router` loaders and actions | TanStack Query with an auth context | Five screens of load, show, submit; each piece of state has one owner and there is no cache to invalidate |
 
 ## Open questions
 

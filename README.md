@@ -7,7 +7,7 @@ A service where requesters submit investment applications (IAs) and approvers ap
 | `backend/` | Java 21, Spring Boot 4.2, Maven, Spring Data JPA, Flyway, PostgreSQL, Spring Security (JWT), Spring Kafka |
 | `frontend/` | React 19, TypeScript, Vite (served by nginx in Docker) |
 
-[ARCHITECTURE.md](ARCHITECTURE.md) holds the full design, with a decision log (D1 to D25). This README covers how to run the service and summarizes the decisions.
+[ARCHITECTURE.md](ARCHITECTURE.md) holds the full design, with a decision log (D1 to D26). This README covers how to run the service and summarizes the decisions.
 
 ## Prerequisites
 
@@ -82,13 +82,15 @@ The backend reads `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVE
 ## Tests
 
 ```bash
-make test        # backend tests, then frontend lint and type-check
+make test        # backend tests, then frontend lint, type-check and tests
 ```
 
 The backend tests need Docker, because Testcontainers starts PostgreSQL and Kafka for them.
 
 - `InvestmentApplicationTest` checks the approval rules without Spring: the approver count at each 1,000 USD boundary, conversion before rounding, the approval capacity, single rejection, one decision per approver, and no decisions after a final status.
 - `ApplicationApiTest`, `SecurityApiTest`, and `NotificationEventTest` drive the HTTP API with the real security config, database, and Kafka. They cover the role rules, token validation, input validation, visibility, the full approval and rejection flows, and the published event. They also cover the race where two approvers give the last approval at the same moment.
+
+- The frontend tests render the pages through the real routes with a faked API. They cover login, the amount limit, safe retries, decisions, and conflicts. They need no Docker.
 
 ## Database migrations
 
@@ -128,7 +130,9 @@ Flyway owns the schema. To change it, add a file to `backend/src/main/resources/
 
 ## Known limitations and what I would do next
 
-- The frontend is still the scaffold. It does not yet have the login, list, create, and decide screens.
+- No automated browser tests. The frontend tests fake the API, so they do not catch a change in the real one.
+- If the token expires while a form is open, the user returns to login and loses the input. After login, the user always lands on the home page.
+- The new application form needs HTTPS or `localhost`, because browsers offer `crypto.randomUUID` only there.
 - The approval capacity is checked only when an IA is created. If approvers were removed later, a pending IA that needs more approvals than remain would stay pending.
 - Exchange rates never change. A real system would load them from a rate provider.
 - No refresh tokens. A user logs in again after an hour.
