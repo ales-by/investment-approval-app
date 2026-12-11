@@ -22,6 +22,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
@@ -45,8 +46,9 @@ class ApplicationController {
 	}
 
 	@PostMapping("/applications")
-	ResponseEntity<Detail> submit(@Valid @RequestBody NewApplication request, Authentication auth) {
-		Detail created = service.submit(CurrentUser.from(auth), request);
+	ResponseEntity<Detail> submit(@Valid @RequestBody NewApplication request,
+			@RequestHeader(name = "Idempotency-Key", required = false) UUID idempotencyKey, Authentication auth) {
+		Detail created = service.submit(CurrentUser.from(auth), request, idempotencyKey);
 		return ResponseEntity.created(URI.create("/api/v1/applications/" + created.id())).body(created);
 	}
 

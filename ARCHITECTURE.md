@@ -69,7 +69,7 @@ Optional<ApplicationFinalized> decide(String approver, DecisionType type, String
 It enforces rules 4, 5 and 8 in one place and is unit-testable without Spring. Creation goes through one factory that applies rules 1 to 3. The service passes it a cost center that `CatalogService.costCenterInCategory` has already checked against the category (rule 7):
 
 ```java
-InvestmentApplication.submit(String title, String description, UsdQuote quote, CostCenter costCenter, String requester, int approverCount, Instant now)
+InvestmentApplication.submit(String title, String description, UsdQuote quote, CostCenter costCenter, String requester, UUID idempotencyKey, int approverCount, Instant now)
 ```
 
 `UsdQuote` (rate + exact USD amount) comes from the `fx` module and `approverCount` from the `identity` module, so the aggregate depends on neither. The service only orchestrates: fetch quote and approver count → `submit`/`decide` → append event to outbox → commit. Controllers contain no rules.
@@ -77,6 +77,17 @@ InvestmentApplication.submit(String title, String description, UsdQuote quote, C
 ### Concurrency
 
 Two approvers giving the last approval at the same moment must not both finalize. The decision path loads the IA with `@Lock(PESSIMISTIC_WRITE)` (`SELECT … FOR UPDATE`), so decisions on one IA are serialized. Transactions are short, so contention is negligible. The unique constraint `(application_id, approver)` backs up rule 5.
+
+### Repeated submissions
+
+A double-click or a retry after a timeout must not create a second IA. The client generates one UUID per submission and sends it as `Idempotency-Key` on `POST /applications`.
+
+- Same requester, same key, same content: `201` with the original IA in its current state. Nothing is created.
+- Same requester, same key, different content: `409`.
+- Different key, or no key: a new IA, so two intentional identical purchases stay possible. The header is optional; a client that omits it gets no protection.
+- A request that fails (e.g. 400) does not use up its key.
+
+The unique constraint `(requested_by, idempotency_key)` settles simultaneous requests: the loser's insert fails, and the service returns the winner's IA from a new transaction.
 
 ## Backend modules
 
@@ -118,7 +129,7 @@ All under `/api/v1`, JSON, errors as `application/problem+json`, including the 4
 | `GET /applications/{id}` | REQUESTER (own), APPROVER | IA detail with decision history |
 | `POST /applications/{id}/decisions` | APPROVER | `201`, body = updated IA detail |
 
-**Create request:** `title` (1–200), `description` (≤ 4000), `amount` (> 0, currency's decimals), `currency` (must exist in `exchange_rate`), `categoryId`, `costCenterId`. The requester comes from the token, never from the body.
+**Create request:** `title` (1–200), `description` (≤ 4000), `amount` (> 0, currency's decimals), `currency` (must exist in `exchange_rate`), `categoryId`, `costCenterId`. The requester comes from the token, never from the body. Optional header `Idempotency-Key` (UUID), see [Repeated submissions](#repeated-submissions).
 
 **Decision request:** `type` (`APPROVE` | `REJECT`), `comment` (optional, ≤ 1000).
 
@@ -134,7 +145,7 @@ All under `/api/v1`, JSON, errors as `application/problem+json`, including the 4
 | Missing, invalid or expired token; wrong username or password | 401 |
 | Wrong role | 403 |
 | IA missing, or a requester reading someone else's IA | 404 (does not reveal that it exists) |
-| Approver already decided this IA, IA already final | 409 |
+| Approver already decided this IA, IA already final, `Idempotency-Key` reused for different content | 409 |
 
 ## Security
 
@@ -196,6 +207,9 @@ outbox_event (id uuid PK, type varchar(100) NOT NULL, aggregate_id uuid NOT NULL
   INDEX (created_at) WHERE published_at IS NULL
 
 V3__seed_reference_data.sql   categories, cost centers, exchange rates (USD, EUR, GBP, MNT), users
+
+V4__idempotency_key.sql
+investment_application + idempotency_key uuid NULL, UNIQUE (requested_by, idempotency_key)
 ```
 
 Rates have 10 decimal places because 1 MNT is a fraction of a cent (about 0.0003 USD); 8 decimals would leave only 4 significant digits. Rates are seeded once and never updated.
@@ -207,6 +221,7 @@ Rates have 10 decimal places because 1 MNT is a fraction of a cent (about 0.0003
 - Pages: Login; Applications list (status filter, paging); "Awaiting my decision" (approvers' default page); New application (category → cost center cascade, currency picker with the max amount from `/currencies`); Application detail (decision history; Approve/Reject with comment for approvers).
 - `react-router` for routing. A small `api.ts` fetch wrapper adds `Authorization: Bearer …`, parses `ProblemDetail` errors, and returns to login on 401.
 - The New application form validates `amount` against the selected currency's `maxAmount` from `/currencies`, shows the limit next to the field, and re-validates when the currency changes. It also checks the currency's decimals and `amount > 0`. Server errors are still shown, in case the limit changed.
+- The New application form generates one UUID when it opens and sends it as `Idempotency-Key`, including on retries. It generates a new one after a success or when the user changes a field.
 - The token is kept in `sessionStorage` so a page reload doesn't log the user out; it is cleared on logout and when the tab closes.
 - The UI follows the role from `/me`, but the backend is the authority. Hidden buttons are convenience, not security.
 
@@ -257,6 +272,7 @@ Editing or withdrawing IAs; changing decisions; approver assignment or delegatio
 | D22 | Supported currencies: USD, EUR, GBP, MNT; rates stored with 10 decimals | 8 decimals | MNT's rate is tiny; 10 decimals keep conversion precise |
 | D23 | Approval capacity enforced in the form and in the backend; error names the max in the entered currency | Backend only | Fast feedback for the user; backend remains the authority |
 | D24 | Form limit is the capacity rounded down in that currency | Rounded to nearest | The form can never accept an amount the backend rejects |
+| D25 | Optional `Idempotency-Key` header on create, unique per requester | Reject matching content with 409; allow duplicates | Stops double-clicks and retries from creating a second IA, without blocking intentional repeat purchases |
 
 ## Open questions
 

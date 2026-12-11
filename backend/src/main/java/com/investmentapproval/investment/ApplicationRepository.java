@@ -22,6 +22,8 @@ interface ApplicationRepository
 
 	Optional<InvestmentApplication> findByIdAndRequestedBy(UUID id, String requestedBy);
 
+	Optional<InvestmentApplication> findByRequestedByAndIdempotencyKey(String requestedBy, UUID idempotencyKey);
+
 	@Query("""
 			select a from InvestmentApplication a
 			where a.status = com.investmentapproval.investment.ApplicationStatus.PENDING

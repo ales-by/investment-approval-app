@@ -7,7 +7,7 @@ A service where requesters submit investment applications (IAs) and approvers ap
 | `backend/` | Java 21, Spring Boot 4.2, Maven, Spring Data JPA, Flyway, PostgreSQL, Spring Security (JWT), Spring Kafka |
 | `frontend/` | React 19, TypeScript, Vite (served by nginx in Docker) |
 
-[ARCHITECTURE.md](ARCHITECTURE.md) holds the full design, with a decision log (D1 to D24). This README covers how to run the service and summarizes the decisions.
+[ARCHITECTURE.md](ARCHITECTURE.md) holds the full design, with a decision log (D1 to D25). This README covers how to run the service and summarizes the decisions.
 
 ## Prerequisites
 
@@ -58,7 +58,7 @@ curl -s -X POST localhost:8080/api/v1/applications -H "Authorization: Bearer $TO
 | `GET /api/v1/me` | any user | The caller's username and role |
 | `GET /api/v1/categories` | any user | Categories with their cost centers |
 | `GET /api/v1/currencies` | any user | Supported currencies, USD rates, and the largest amount that can be approved in each |
-| `POST /api/v1/applications` | requester | Creates an IA |
+| `POST /api/v1/applications` | requester | Creates an IA. Send a UUID in the `Idempotency-Key` header to make retries safe |
 | `GET /api/v1/applications?status=&page=&size=` | any user | Page of IA summaries, newest first |
 | `GET /api/v1/applications/awaiting-my-decision` | approver | Pending IAs that the caller has not decided yet, oldest first |
 | `GET /api/v1/applications/{id}` | any user | One IA with its decision history |
@@ -92,7 +92,7 @@ The backend tests need Docker, because Testcontainers starts PostgreSQL and Kafk
 
 ## Database migrations
 
-Flyway owns the schema. To change it, add a file to `backend/src/main/resources/db/migration` named `V4__description.sql`, then `V5__...`. Migrations run at startup. Hibernate only validates the entities against the schema (`ddl-auto=validate`).
+Flyway owns the schema. To change it, add a file to `backend/src/main/resources/db/migration` named `V5__description.sql`, then `V6__...`. Migrations run at startup. Hibernate only validates the entities against the schema (`ddl-auto=validate`).
 
 ## Design decisions and trade-offs
 
@@ -101,6 +101,7 @@ Flyway owns the schema. To change it, add a file to `backend/src/main/resources/
 - **The event goes through a transactional outbox to Kafka.** The status change and an `outbox_event` row commit in one transaction. A scheduled relay sends unpublished rows to the `ia.finalized` topic and marks them published. Kafka cannot join a database transaction, so a direct send after commit could lose the event. Delivery is at least once. Each record carries an `eventId` header that consumers use to drop duplicates. The record key is the IA id, so the events of one IA stay in order. While Kafka is down, the API keeps working and events wait in the outbox. The `ia.outbox.backlog` gauge shows how many are waiting.
 - **The backend issues its own JWTs.** `POST /api/v1/auth/token` checks a BCrypt password and returns an HS256 token that expires after one hour. All other endpoints run Spring Security's OAuth2 resource server. An identity provider such as Keycloak was rejected as too heavy for this task. Moving to one later changes only the token issuer and `SecurityConfig`.
 - **Users live in the database.** The service counts approvers to enforce the approval capacity, and `requested_by` and `approver` are foreign keys to `app_user`.
+- **A retried create does not make a second IA.** The client sends a UUID in the `Idempotency-Key` header. Repeating the key with the same content returns the original IA; repeating it with different content returns `409`. Blocking IAs with matching content was rejected, because buying the same thing twice is legitimate. The header is optional, so a client that omits it gets no protection.
 - **Only the cost center is stored on an IA.** The category comes through the cost center, so the two can never disagree.
 
 ## Assumptions
@@ -117,7 +118,7 @@ Flyway owns the schema. To change it, add a file to `backend/src/main/resources/
 - Requesters create IAs and see only their own. Another requester's IA returns `404`, which does not reveal that it exists.
 - Approvers see all IAs, decide on pending ones, and have their own queue of IAs awaiting their decision.
 - `GET /api/health`, `/actuator/health`, the OpenAPI document, and Swagger UI are public. Every other endpoint needs a valid token.
-- The service returns `400` for invalid input, `401` for a missing, invalid, or expired token, `403` for the wrong role, `404` for an unknown or hidden IA, and `409` for a decision that conflicts with the IA's state.
+- The service returns `400` for invalid input, `401` for a missing, invalid, or expired token, `403` for the wrong role, `404` for an unknown or hidden IA, and `409` for a decision that conflicts with the IA's state or an `Idempotency-Key` reused for different content.
 
 ## Observability
 

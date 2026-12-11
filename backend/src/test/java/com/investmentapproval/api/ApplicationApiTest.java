@@ -1,18 +1,25 @@
 package com.investmentapproval.api;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.Stream;
 
 import com.jayway.jsonpath.JsonPath;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
+import org.springframework.test.web.servlet.ResultActions;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.everyItem;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasSize;
@@ -81,6 +88,100 @@ class ApplicationApiTest extends ApiTestSupport {
 				.andExpect(jsonPath("$.detail", containsString("4629.62 EUR")));
 			postAs("alice", "/api/v1/applications", application("4629.62", "EUR")).andExpect(status().isCreated())
 				.andExpect(jsonPath("$.requiredApprovals").value(5));
+		}
+
+	}
+
+	@Nested
+	class RepeatedSubmission {
+
+		private final String key = UUID.randomUUID().toString();
+
+		@Test
+		void theSameKeyReturnsTheOriginalApplication() throws Exception {
+			String first = id(submitAs("alice", key, application("100", "USD")).andExpect(status().isCreated()));
+			decide("bob", first, "APPROVE");
+
+			submitAs("alice", key, application("100.00", "USD")).andExpect(status().isCreated())
+				.andExpect(header().string("Location", endsWith(first)))
+				.andExpect(jsonPath("$.id").value(first))
+				.andExpect(jsonPath("$.status").value("APPROVED"));
+			assertThat(applicationsWithKey()).isEqualTo(1);
+		}
+
+		@Test
+		void differentKeysOrNoKeyCreateSeparateApplications() throws Exception {
+			String json = application("100", "USD");
+			String first = id(submitAs("alice", key, json));
+
+			assertThat(id(submitAs("alice", UUID.randomUUID().toString(), json))).isNotEqualTo(first);
+			assertThat(create("alice", "100", "USD")).isNotEqualTo(create("alice", "100", "USD"));
+		}
+
+		@Test
+		void keysOfDifferentRequestersAreIndependent() throws Exception {
+			String json = application("100", "USD");
+			String alices = id(submitAs("alice", key, json));
+
+			submitAs("frank", key, json).andExpect(status().isCreated())
+				.andExpect(jsonPath("$.id", not(is(alices))))
+				.andExpect(jsonPath("$.requestedBy").value("frank"));
+		}
+
+		@Test
+		void reusingAKeyForDifferentContentConflicts() throws Exception {
+			submitAs("alice", key, application("100", "USD"));
+
+			submitAs("alice", key, application("200", "USD")).andExpect(status().isConflict())
+				.andExpect(jsonPath("$.detail", containsString("Idempotency-Key")));
+			assertThat(applicationsWithKey()).isEqualTo(1);
+		}
+
+		@Test
+		void aRejectedRequestDoesNotUseUpItsKey() throws Exception {
+			submitAs("alice", key, application("9000", "USD")).andExpect(status().isBadRequest());
+			submitAs("alice", key, application("100", "USD")).andExpect(status().isCreated());
+		}
+
+		@Test
+		void malformedKeysAreRejected() throws Exception {
+			submitAs("alice", "not-a-uuid", application("100", "USD")).andExpect(status().isBadRequest());
+		}
+
+		@Test
+		void simultaneousRequestsCreateOneApplication() throws Exception {
+			token("alice");
+			for (int round = 0; round < 5; round++) {
+				String raceKey = UUID.randomUUID().toString();
+				CountDownLatch start = new CountDownLatch(1);
+				ExecutorService pool = Executors.newFixedThreadPool(4);
+				try {
+					Callable<String> call = () -> {
+						start.await();
+						return id(submitAs("alice", raceKey, application("100", "USD"))
+							.andExpect(status().isCreated()));
+					};
+					List<Future<String>> futures = Stream.generate(() -> pool.submit(call)).limit(4).toList();
+					start.countDown();
+					Set<String> ids = new HashSet<>();
+					for (Future<String> future : futures) {
+						ids.add(future.get());
+					}
+					assertThat(ids).hasSize(1);
+				}
+				finally {
+					pool.shutdownNow();
+				}
+			}
+		}
+
+		private int applicationsWithKey() {
+			return jdbc.queryForObject("select count(*) from investment_application where idempotency_key = ?::uuid",
+					Integer.class, key);
+		}
+
+		private static String id(ResultActions result) throws Exception {
+			return JsonPath.read(result.andReturn().getResponse().getContentAsString(), "$.id");
 		}
 
 	}

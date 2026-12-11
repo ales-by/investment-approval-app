@@ -24,7 +24,7 @@ class InvestmentApplicationTest {
 
 	private static InvestmentApplication submit(String amount, String currency, String usdRate) {
 		UsdQuote quote = new UsdQuote(new BigDecimal(amount), new CurrencyRate(currency, new BigDecimal(usdRate)));
-		return InvestmentApplication.submit("Laptop", "New laptop", quote, null, "alice", APPROVERS, NOW);
+		return InvestmentApplication.submit("Laptop", "New laptop", quote, null, "alice", null, APPROVERS, NOW);
 	}
 
 	private static InvestmentApplication submitUsd(String amount) {

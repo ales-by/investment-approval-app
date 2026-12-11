@@ -65,6 +65,10 @@ public class InvestmentApplication {
 	@Column(name = "requested_by", nullable = false)
 	private String requestedBy;
 
+	/** Chosen by the client, unique per requester, so a retried create does not make a second application. */
+	@Column(name = "idempotency_key")
+	private UUID idempotencyKey;
+
 	@Column(name = "required_approvals", nullable = false)
 	private int requiredApprovals;
 
@@ -90,7 +94,7 @@ public class InvestmentApplication {
 	 * every accepted application can actually be approved.
 	 */
 	static InvestmentApplication submit(String title, String description, UsdQuote quote, CostCenter costCenter,
-			String requester, int approverCount, Instant now) {
+			String requester, UUID idempotencyKey, int approverCount, Instant now) {
 		BigDecimal capacityUsd = ApprovalPolicy.capacityUsd(approverCount);
 		if (quote.amountUsd().compareTo(capacityUsd) > 0) {
 			CurrencyRate rate = quote.rate();
@@ -106,6 +110,7 @@ public class InvestmentApplication {
 		application.usdRate = quote.rate().usdRate();
 		application.costCenter = costCenter;
 		application.requestedBy = requester;
+		application.idempotencyKey = idempotencyKey;
 		application.requiredApprovals = required;
 		application.status = ApplicationStatus.PENDING;
 		application.createdAt = now;

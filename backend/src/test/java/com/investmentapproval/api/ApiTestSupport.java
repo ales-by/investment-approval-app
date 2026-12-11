@@ -70,6 +70,12 @@ abstract class ApiTestSupport {
 		return as(username, post(path).contentType(MediaType.APPLICATION_JSON).content(json));
 	}
 
+	ResultActions submitAs(String username, String idempotencyKey, String json) throws Exception {
+		return as(username, post("/api/v1/applications").header("Idempotency-Key", idempotencyKey)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(json));
+	}
+
 	static String application(String amount, String currency) {
 		return application("Server rack", amount, currency, IT, IT_OPS);
 	}

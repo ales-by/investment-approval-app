@@ -8,6 +8,7 @@ import java.util.UUID;
 
 import com.investmentapproval.catalog.CatalogService;
 import com.investmentapproval.catalog.CostCenter;
+import com.investmentapproval.common.ConflictException;
 import com.investmentapproval.common.NotFoundException;
 import com.investmentapproval.fx.CurrencyConverter;
 import com.investmentapproval.fx.UsdQuote;
@@ -24,10 +25,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.slf4j.MDC;
 
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 class ApplicationService {
@@ -48,8 +51,11 @@ class ApplicationService {
 
 	private final Clock clock;
 
+	private final TransactionTemplate transaction;
+
 	ApplicationService(ApplicationRepository applications, CurrencyConverter converter, CatalogService catalog,
-			ApproverDirectory approvers, OutboxWriter outbox, MeterRegistry meters, Clock clock) {
+			ApproverDirectory approvers, OutboxWriter outbox, MeterRegistry meters, Clock clock,
+			TransactionTemplate transaction) {
 		this.applications = applications;
 		this.converter = converter;
 		this.catalog = catalog;
@@ -57,15 +63,43 @@ class ApplicationService {
 		this.outbox = outbox;
 		this.meters = meters;
 		this.clock = clock;
+		this.transaction = transaction;
 	}
 
-	@Transactional
-	Detail submit(CurrentUser requester, NewApplication request) {
+	/**
+	 * Creates an application. A request that repeats an earlier {@code idempotencyKey} of the same requester
+	 * returns the application made then. The key is optional; without one every request creates an application.
+	 */
+	Detail submit(CurrentUser requester, NewApplication request, UUID idempotencyKey) {
+		if (idempotencyKey == null) {
+			return transaction.execute(tx -> create(requester, request, null));
+		}
+		try {
+			return transaction.execute(tx -> findRepeated(requester, request, idempotencyKey)
+				.orElseGet(() -> create(requester, request, idempotencyKey)));
+		}
+		catch (DataIntegrityViolationException ex) {
+			// A simultaneous request with the same key won. Its row is visible only to a new transaction.
+			return transaction.execute(tx -> findRepeated(requester, request, idempotencyKey)).orElseThrow(() -> ex);
+		}
+	}
+
+	private Optional<Detail> findRepeated(CurrentUser requester, NewApplication request, UUID idempotencyKey) {
+		return applications.findByRequestedByAndIdempotencyKey(requester.username(), idempotencyKey)
+			.map(application -> {
+				if (!request.describes(application)) {
+					throw new ConflictException("Idempotency-Key was already used for a different application");
+				}
+				return Detail.from(application);
+			});
+	}
+
+	private Detail create(CurrentUser requester, NewApplication request, UUID idempotencyKey) {
 		UsdQuote quote = converter.quote(request.amount(), request.currency());
 		CostCenter costCenter = catalog.costCenterInCategory(request.categoryId(), request.costCenterId());
-		InvestmentApplication application = applications.save(InvestmentApplication.submit(request.title(),
-				request.description(), quote, costCenter, requester.username(), approvers.countApprovers(),
-				clock.instant()));
+		InvestmentApplication application = applications.saveAndFlush(InvestmentApplication.submit(request.title(),
+				request.description(), quote, costCenter, requester.username(), idempotencyKey,
+				approvers.countApprovers(), clock.instant()));
 		try (var ignored = MDC.putCloseable("applicationId", application.getId().toString())) {
 			log.info("Application created by {}: {} {} ({} USD), {} approvals required", requester.username(),
 					application.getAmount(), application.getCurrency(), application.amountUsd(),
