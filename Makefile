@@ -33,9 +33,9 @@ backend: .env       ## Run the Spring Boot backend on the host (:8080); needs `m
 frontend:           ## Run the Vite dev server on the host (:5173), proxies /api to :8080
 	cd frontend && npm run dev
 
-test:               ## Backend tests (Testcontainers, needs Docker) + frontend lint/type-check
+test:               ## Backend tests (Testcontainers, needs Docker) + frontend lint, type-check and tests
 	cd backend && ./mvnw -q test
-	cd frontend && npm run lint && npx tsc -b
+	cd frontend && npm run lint && npx tsc -b && npm test
 
 build:              ## Build backend jar and frontend bundle
 	cd backend && ./mvnw -q package -DskipTests
