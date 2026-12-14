@@ -78,7 +78,6 @@ The backend reads `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, `KAFKA_BOOTSTRAP_SERVE
 Flyway owns the schema. To change it, add the next file to `backend/src/main/resources/db/migration` (`V5__description.sql`, then `V6__...`). Migrations run at startup. Hibernate only validates the entities against the schema (`ddl-auto=validate`).
 
 ## Use the API
----
 ```bash
 TOKEN=$(curl -s -X POST localhost:8080/api/v1/auth/token -H 'Content-Type: application/json' \
 	-d '{"username":"alice","password":"password"}' | jq -r .accessToken)
