@@ -3,7 +3,6 @@
 A service where requesters submit investment applications (IAs) and approvers approve or reject them. The amount of an IA, converted to USD, sets how many approvers must approve it: one for every started 1,000 USD.
 
 ## Overview
----
 ```
 Browser (React SPA) ──/api/*──▶ nginx (frontend container) ──▶ Spring Boot backend ──▶ PostgreSQL
                                                                      │
@@ -19,7 +18,6 @@ Browser (React SPA) ──/api/*──▶ nginx (frontend container) ──▶ S
 | `frontend/` | React 19, TypeScript, Vite (served by nginx in Docker) |
 
 ## Requirements assumptions
----
 Here is a list of assumptions I made for unclear requirements. 
 
 - **Use of the reference currency for IA approvals calculation** Each IA has a currency, and the rule says 1 approval per started 1000 without naming a currency. My assumption is that the number of approvals should be calculated against some reference currency (I choose USD) and application amounts should be converted to the currency for that purpose. In the current implementation, conversion rates are stored in the database. The rate is copied onto the IA when it is created, so a later rate change does not move an IA that is in flight. The approver count is computed on the exact converted amount, because rounding to cents first can lower the count. In a production-grade system I expect to use some third-party api with a cache for that. `CurrencyConverter` service encapsulates conversion logic, so a change of approach could be done smoothly. 
@@ -37,7 +35,6 @@ Here is a list of assumptions I made for unclear requirements.
 - **Categories, cost centers info source** Requirements mention that these data "come from backend". It is not clear whether this service was meant, or some outside system. For simplicity, I put categories and cost centers as read-only seeded data in the database.
 
 ## HOWTO run
----
 Prerequisites: Docker with Docker Compose. To run the apps outside Docker you also need JDK 21 and Node.js 22 or later. You don't need Maven: the backend ships with the Maven wrapper (`./mvnw`).
 
 
@@ -106,14 +103,12 @@ curl -s -X POST localhost:8080/api/v1/applications -H "Authorization: Bearer $TO
 The OpenAPI document is at `/api/v1/openapi`. Every error, including `401` and `403`, uses the RFC 9457 problem format (`application/problem+json`). Unexpected errors return `500` with no internal details.
 
 ## Access rules
----
 - Requesters create IAs and see only their own. Another requester's IA returns `404`, which does not reveal that it exists.
 - Approvers see all IAs, decide on pending ones, and have their own queue of IAs awaiting their decision.
 - `GET /api/health`, `/actuator/health`, the OpenAPI document, and Swagger UI are public. Every other endpoint needs a valid token.
 - The service returns `400` for invalid input, `401` for a missing, invalid, or expired token, `403` for the wrong role, `404` for an unknown or hidden IA, and `409` for a decision that conflicts with the IA's state or an `Idempotency-Key` reused for different content.
 
 ## Testing
----
 Run everything with `make test`. The backend tests need Docker, because Testcontainers starts PostgreSQL and Kafka for them.
 
 | Level | What | Tooling | How to run |
@@ -125,7 +120,6 @@ Run everything with `make test`. The backend tests need Docker, because Testcont
 
 
 ## Design decisions and trade-offs
----
 - **The IA owns its approval rules.** `InvestmentApplication.decide` is the only method that changes the status. It rejects decisions on a final IA and second decisions by the same approver. It returns the finalization event when the IA becomes final. The service only loads, calls, and saves.
 - **Concurrent decisions are serialized with a row lock.** The decision path loads the IA with `SELECT … FOR UPDATE`. If two approvers give the last approval at the same moment, one gets `201` and the other gets `409`, and only one event is emitted. Optimistic locking was rejected because the client or the service would then need retry logic.
 - **The event goes through a transactional outbox to Kafka.** The status change and an `outbox_event` row commit in one transaction. A scheduled relay sends unpublished rows to the `ia.finalized` topic and marks them published. Kafka cannot join a database transaction, so a direct send after commit could lose the event. Delivery is at least once. Each record carries an `eventId` header that consumers use to drop duplicates. The record key is the IA id, so the events of one IA stay in order. While Kafka is down, the API keeps working and events wait in the outbox. The `ia.outbox.backlog` gauge shows how many are waiting.
@@ -137,14 +131,12 @@ Run everything with `make test`. The backend tests need Docker, because Testcont
 - **React instead of Angular.** Angular is preferred in the task, but a React was mentioned as acceptable solution, so I choose it because I have more experience with it.
 
 ## Observability
----
 - In Docker, the backend writes JSON logs in ECS format. Log lines on the create and decide paths carry `applicationId`.
 - Micrometer metrics at `/actuator/metrics` (token needed): `ia.created`, `ia.decisions` by `type`, `ia.finalized` by `status`, and the `ia.outbox.backlog` gauge.
 - `/actuator/health/liveness` and `/actuator/health/readiness` feed the compose health check. Readiness reports `503` while PostgreSQL is down. Kafka is left out on purpose, because the API keeps working without it.
 
 
 ## Known limitations and what I would do next
----
 - No automated browser tests. The frontend tests fake the API, so they do not catch a change in the real one.
 - If the token expires while a form is open, the user returns to login and loses the input. After login, the user always lands on the home page.
 - The new application form needs HTTPS or `localhost`, because browsers offer `crypto.randomUUID` only there.
@@ -156,7 +148,6 @@ Run everything with `make test`. The backend tests need Docker, because Testcont
 - The Kafka outage is tested only against a mocked Kafka. With a real broker it was checked by hand against the Docker stack: a decision returned `201`, the backlog went to 1, and the event arrived once after Kafka restarted.
 
 ## AI usage note
----
 I used Claude Code (Claude Opus 5.5) with the pstack plugin as an implementation assistant. The architecture and every decision described in this README are mine.
 
 My workflow: I designed each part and set its constraints, the AI drafted the code and tests to that design, and I reviewed every change, corrected it where it went wrong, and checked the running stack by hand before merging.
